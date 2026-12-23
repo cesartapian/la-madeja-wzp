@@ -128,6 +128,8 @@ function emptyButton(type: TemplateButton['type']): TemplateButton {
       return { type: 'PHONE_NUMBER', text: '', phone_number: '' };
     case 'COPY_CODE':
       return { type: 'COPY_CODE', text: '', example: '' };
+    case 'OTP':
+      return { type: 'OTP', text: '', otp_type: 'COPY_CODE' };
   }
 }
 
@@ -425,6 +427,12 @@ export function TemplateManager() {
             ...current,
             ...(patch.text !== undefined && { text: patch.text }),
             ...(patch.example !== undefined && { example: patch.example }),
+          };
+          break;
+        case 'OTP':
+          next[index] = {
+            ...current,
+            ...(patch.text !== undefined && { text: patch.text }),
           };
           break;
       }

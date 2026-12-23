@@ -177,6 +177,9 @@ function buttonNeedsSendParam(
       // gets a real code (either the caller's override or the
       // template's example as a default).
       return true;
+    case 'OTP':
+      // Authentication templates always need the code on the button.
+      return true;
     case 'QUICK_REPLY':
     case 'PHONE_NUMBER':
       return override !== undefined;
@@ -229,6 +232,21 @@ function buildButtonComponent(
       // PHONE_NUMBER buttons never accept send-time params per Meta —
       // return null even if an override snuck through.
       return null;
+    case 'OTP': {
+      // Meta sends OTP buttons as sub_type "url" with the code as text.
+      // The caller passes the code as the button override; the body's
+      // {{1}} (the same code) is the fallback.
+      const code = override?.trim();
+      if (!code) {
+        throw new Error(t('urlButtonParamRequired', { n: index + 1, var: '{{1}}', index }));
+      }
+      return {
+        type: 'button',
+        sub_type: 'url',
+        index: String(index),
+        parameters: [{ type: 'text', text: code }],
+      };
+    }
   }
 }
 
@@ -248,7 +266,9 @@ export function buildSendComponents(
   if (body) out.push(body);
   if (template.buttons?.length) {
     template.buttons.forEach((btn, i) => {
-      const override = params.buttonParams?.[i];
+      const override =
+        params.buttonParams?.[i] ??
+        (btn.type === 'OTP' ? params.body?.[0] : undefined);
       const component = buildButtonComponent(btn, i, override);
       if (component) out.push(component);
     });

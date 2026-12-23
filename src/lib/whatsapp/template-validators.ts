@@ -207,6 +207,7 @@ function countButtonsByType(
     URL: 0,
     PHONE_NUMBER: 0,
     COPY_CODE: 0,
+    OTP: 0,
   };
   for (const b of buttons) counts[b.type]++;
   return counts;
@@ -312,6 +313,9 @@ export function validateButtons(buttons: TemplateButton[] | undefined): void {
             t('copyCodeButtonMissingExample', { n: i + 1 }),
           );
         }
+        break;
+      case 'OTP':
+        // Meta fixes the OTP button's text and URL; nothing to check here.
         break;
     }
   }

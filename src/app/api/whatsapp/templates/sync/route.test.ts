@@ -149,3 +149,40 @@ describe('POST /api/whatsapp/templates/sync', () => {
     expect(templateUpdates[0].id).toBe('newest')
   })
 })
+
+describe('POST /api/whatsapp/templates/sync — authentication templates', () => {
+  it('keeps the OTP button and the body of an AUTHENTICATION template', async () => {
+    localTemplates = [{ id: 'stub-1' }]
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async () =>
+        new Response(
+          JSON.stringify({
+            data: [
+              {
+                id: 'meta-otp',
+                name: 'codigo_ingreso_app',
+                language: 'es',
+                status: 'APPROVED',
+                category: 'AUTHENTICATION',
+                components: [
+                  { type: 'BODY', text: '*{{1}}* es tu código de verificación.' },
+                  { type: 'BUTTONS', buttons: [{ type: 'OTP', otp_type: 'COPY_CODE', text: 'Copiar código' }] },
+                ],
+              },
+            ],
+          }),
+          { status: 200 },
+        ),
+      ),
+    )
+
+    const res = await POST()
+    expect(await res.json()).toMatchObject({ success: true, updated: 1 })
+    expect(templateUpdates[0].patch).toMatchObject({
+      category: 'Authentication',
+      body_text: '*{{1}}* es tu código de verificación.',
+      buttons: [{ type: 'OTP', otp_type: 'COPY_CODE', text: 'Copiar código' }],
+    })
+  })
+})

@@ -341,7 +341,12 @@ export type TemplateButton =
   | { type: 'QUICK_REPLY'; text: string }
   | { type: 'URL'; text: string; url: string; example?: string }
   | { type: 'PHONE_NUMBER'; text: string; phone_number: string }
-  | { type: 'COPY_CODE'; text: string; example: string };
+  | { type: 'COPY_CODE'; text: string; example: string }
+  /**
+   * One-time-password button of an AUTHENTICATION template. Meta
+   * expects it at send time as `sub_type: "url"` carrying the code.
+   */
+  | { type: 'OTP'; text: string; otp_type: 'COPY_CODE' | 'ONE_TAP' | 'ZERO_TAP' };
 
 export interface TemplateSampleValues {
   body?: string[];

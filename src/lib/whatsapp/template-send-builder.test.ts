@@ -313,3 +313,30 @@ describe('buildSendComponents — named variables', () => {
     });
   });
 });
+
+describe('buildSendComponents — OTP (authentication templates)', () => {
+  const otpRow = () =>
+    row({
+      category: 'Authentication',
+      body_text: '*{{1}}* es tu código de verificación.',
+      buttons: [{ type: 'OTP', otp_type: 'COPY_CODE', text: 'Copiar código' }],
+    });
+
+  it('sends the code in the body and as a url-button param (Meta format)', () => {
+    expect(buildSendComponents(otpRow(), { body: ['042137'], buttonParams: { 0: '042137' } })).toEqual([
+      { type: 'body', parameters: [{ type: 'text', text: '042137' }] },
+      { type: 'button', sub_type: 'url', index: '0', parameters: [{ type: 'text', text: '042137' }] },
+    ]);
+  });
+
+  it('falls back to the body code when no button param is given', () => {
+    const components = buildSendComponents(otpRow(), { body: ['999111'] });
+    expect(components[1]).toEqual({
+      type: 'button', sub_type: 'url', index: '0', parameters: [{ type: 'text', text: '999111' }],
+    });
+  });
+
+  it('throws when there is no code at all', () => {
+    expect(() => buildSendComponents(otpRow(), {})).toThrow();
+  });
+});

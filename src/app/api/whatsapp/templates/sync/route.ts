@@ -36,6 +36,7 @@ interface MetaButton {
   url?: string
   phone_number?: string
   example?: string[] | string
+  otp_type?: string
 }
 
 interface MetaTemplateComponent {
@@ -111,7 +112,18 @@ function parseButtons(metaButtons: MetaButton[] | undefined): TemplateButton[] {
           example: Array.isArray(b.example) ? b.example[0] ?? '' : b.example ?? '',
         })
         break
-      // OTP, FLOW, etc — out of scope for v1; drop silently.
+      case 'OTP': {
+        // AUTHENTICATION templates. Dropping it made every send fail with
+        // Meta #132000 (the button still expects the code as a param).
+        const otp = (b.otp_type ?? 'COPY_CODE').toUpperCase()
+        out.push({
+          type: 'OTP',
+          text: b.text ?? '',
+          otp_type: otp === 'ONE_TAP' || otp === 'ZERO_TAP' ? otp : 'COPY_CODE',
+        })
+        break
+      }
+      // FLOW, etc — out of scope for v1; drop silently.
     }
   }
   return out

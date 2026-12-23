@@ -27,8 +27,9 @@ export interface MetaComponent {
 }
 
 interface MetaButtonPayload {
-  type: 'QUICK_REPLY' | 'URL' | 'PHONE_NUMBER' | 'COPY_CODE';
+  type: 'QUICK_REPLY' | 'URL' | 'PHONE_NUMBER' | 'COPY_CODE' | 'OTP';
   text: string;
+  otp_type?: 'COPY_CODE' | 'ONE_TAP' | 'ZERO_TAP';
   url?: string;
   phone_number?: string;
   example?: string[];
@@ -103,6 +104,8 @@ function buildButtonPayload(b: TemplateButton): MetaButtonPayload {
       return { type: 'PHONE_NUMBER', text: b.text, phone_number: b.phone_number };
     case 'COPY_CODE':
       return { type: 'COPY_CODE', text: b.text, example: [b.example] };
+    case 'OTP':
+      return { type: 'OTP', otp_type: b.otp_type, text: b.text };
   }
 }
 
