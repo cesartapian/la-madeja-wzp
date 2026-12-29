@@ -27,7 +27,8 @@ export const HANDOFF_SENTINEL = '[[HANDOFF]]'
  *  bounds token spend on the caller's own key. */
 export const MAX_OUTPUT_TOKENS = 1024
 
-const DEFAULT_REQUEST_TIMEOUT_MS = 30_000
+// 120 s: the free NVIDIA NIM endpoint can queue ~50 s before answering.
+const DEFAULT_REQUEST_TIMEOUT_MS = 120_000
 const DEFAULT_CONTEXT_MESSAGE_LIMIT = 20
 
 /** Per-call provider timeout. Override with `AI_REQUEST_TIMEOUT_MS`. */

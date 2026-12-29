@@ -42,7 +42,8 @@ import { applyMessageStatus } from '@/lib/whatsapp/message-status-sync'
 // Inbound processing can fan out to per-media Meta verification calls, so
 // give it headroom beyond the platform default (Vercel clamps this to the
 // plan's ceiling). Tune as needed.
-export const maxDuration = 60
+// 180 s so a slow AI auto-reply (up to 120 s, see aiRequestTimeoutMs) fits.
+export const maxDuration = 180
 
 // Lazy-initialized to avoid build-time crash when env vars are missing
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
