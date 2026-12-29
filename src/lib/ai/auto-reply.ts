@@ -6,6 +6,7 @@ import { generateReply } from './generate'
 import { buildSystemPrompt } from './defaults'
 import { buildHandoffSummary } from './handoff'
 import { logAiUsage } from './usage'
+import type { ChatMessage } from './types'
 import { latestUserMessage } from './query'
 import {
   engineSendText,
@@ -49,7 +50,7 @@ interface DispatchArgs {
  *   - AI off / auto-reply disabled for the account
  *   - a human agent is assigned (they own the thread)
  *   - auto-reply was disabled for this conversation (prior handoff)
- *   - the per-conversation reply cap is reached
+ *   - the per-conversation reply cap is reached (hands off to a human)
  *   - there's nothing to reply to
  *
  * The 24h WhatsApp session window is inherently open here — we're
@@ -103,9 +104,49 @@ export async function dispatchInboundToAiReply(
     if (convErr || !conv) return
     if (conv.assigned_agent_id) return // a human owns this thread
     if (conv.ai_autoreply_disabled) return // handed off / turned off here
-    // Cheap early-out; the authoritative cap check is the atomic claim
-    // below (this read can race a concurrent inbound).
-    if (conv.ai_reply_count >= config.autoReplyMaxPerConversation) return
+
+    // Stop auto-replying on this thread and hand it to a human. We
+    // (a) pause the bot here (sticky until re-enabled), (b) route the
+    // conversation to the configured handoff agent — null leaves it in
+    // the shared queue — (c) leave a short internal note so whoever picks
+    // it up has context, and (d) push the owner. Assigning fires the
+    // `on_conversation_assigned` trigger, which notifies the agent.
+    const handOffToHuman = async (history: ChatMessage[]) => {
+      const summary = buildHandoffSummary({
+        messages: history,
+        replyCount: conv.ai_reply_count ?? 0,
+      })
+      // Several quick messages run this concurrently; only the run that
+      // actually pauses the thread alerts the owner.
+      const { data: paused, error: pauseErr } = await db
+        .from('conversations')
+        .update({ ai_autoreply_disabled: true, ai_handoff_summary: summary })
+        .eq('id', conversationId)
+        .eq('ai_autoreply_disabled', false)
+        .select('id')
+      // Only set the assignee when a target is configured AND the thread
+      // isn't already owned — never stomp an existing human assignment.
+      if (config.handoffAgentId) {
+        await db
+          .from('conversations')
+          .update({ assigned_agent_id: config.handoffAgentId })
+          .eq('id', conversationId)
+          .is('assigned_agent_id', null)
+      }
+      // A failed pause still alerts: the chat needs a person either way.
+      if (pauseErr || paused?.length) {
+        await notifyOwnerOfHandoff({ db, accountId, contactId, conversationId })
+      }
+    }
+
+    // The bot used up its replies and the customer wrote again: hand the
+    // thread over instead of leaving them waiting. This read can race a
+    // concurrent inbound; the authoritative cap check is the atomic claim
+    // below.
+    if (conv.ai_reply_count >= config.autoReplyMaxPerConversation) {
+      await handOffToHuman(await buildConversationContext(db, conversationId))
+      return
+    }
 
     const messages = await buildConversationContext(db, conversationId)
     if (messages.length === 0) return
@@ -171,38 +212,8 @@ export async function dispatchInboundToAiReply(
     })
 
     if (handoff || !text) {
-      // The model can't (or shouldn't) answer — stop auto-replying on
-      // this thread and hand it to a human. We (a) pause the bot here
-      // (sticky until re-enabled), (b) route the conversation to the
-      // configured handoff agent — null leaves it in the shared queue —
-      // and (c) leave a short internal note so whoever picks it up has
-      // context. Assigning fires the `on_conversation_assigned` trigger,
-      // which notifies the agent.
-      const summary = buildHandoffSummary({
-        messages,
-        replyCount: conv.ai_reply_count ?? 0,
-      })
-      // Several quick messages run this concurrently; only the run that
-      // actually pauses the thread alerts the owner.
-      const { data: paused, error: pauseErr } = await db
-        .from('conversations')
-        .update({ ai_autoreply_disabled: true, ai_handoff_summary: summary })
-        .eq('id', conversationId)
-        .eq('ai_autoreply_disabled', false)
-        .select('id')
-      // Only set the assignee when a target is configured AND the thread
-      // isn't already owned — never stomp an existing human assignment.
-      if (config.handoffAgentId) {
-        await db
-          .from('conversations')
-          .update({ assigned_agent_id: config.handoffAgentId })
-          .eq('id', conversationId)
-          .is('assigned_agent_id', null)
-      }
-      // A failed pause still alerts: the chat needs a person either way.
-      if (pauseErr || paused?.length) {
-        await notifyOwnerOfHandoff({ db, accountId, contactId, conversationId })
-      }
+      // The model can't (or shouldn't) answer.
+      await handOffToHuman(messages)
       return
     }
 

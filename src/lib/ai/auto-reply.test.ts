@@ -513,6 +513,52 @@ describe('dispatchInboundToAiReply — owner push on handoff', () => {
     expect(h.sendOwnerPush).toHaveBeenCalledTimes(1)
   })
 
+  it('hands off and alerts when the customer writes past the cap', async () => {
+    h.state.conv = {
+      assigned_agent_id: null,
+      ai_autoreply_disabled: false,
+      ai_reply_count: 3,
+    }
+    await dispatchInboundToAiReply(ARGS)
+    expect(h.generateReply).not.toHaveBeenCalled()
+    expect(h.engineSendText).not.toHaveBeenCalled()
+    expect(h.state.updatePayload).toMatchObject({
+      ai_autoreply_disabled: true,
+      assigned_agent_id: 'agent-7',
+    })
+    expect(h.sendOwnerPush).toHaveBeenCalledTimes(1)
+    expect(h.sendOwnerPush.mock.calls[0][0].url).toBe(
+      'https://crm.test/inbox?c=conv-1',
+    )
+  })
+
+  it.each([
+    ['already paused', { ai_autoreply_disabled: true }],
+    ['already owned by a person', { assigned_agent_id: 'agent-9' }],
+  ])('does not alert past the cap when %s', async (_label, extra) => {
+    h.state.conv = {
+      assigned_agent_id: null,
+      ai_autoreply_disabled: false,
+      ai_reply_count: 3,
+      ...extra,
+    }
+    await dispatchInboundToAiReply(ARGS)
+    expect(h.state.updates).toEqual([])
+    expect(h.sendOwnerPush).not.toHaveBeenCalled()
+  })
+
+  it('does not alert on the last allowed reply', async () => {
+    h.state.conv = {
+      assigned_agent_id: null,
+      ai_autoreply_disabled: false,
+      ai_reply_count: 2,
+    }
+    h.generateReply.mockResolvedValue({ text: 'Hola', handoff: false })
+    await dispatchInboundToAiReply(ARGS)
+    expect(h.engineSendText).toHaveBeenCalledTimes(1)
+    expect(h.sendOwnerPush).not.toHaveBeenCalled()
+  })
+
   it('does not alert on a normal reply', async () => {
     h.generateReply.mockResolvedValue({ text: 'Hola', handoff: false })
     await dispatchInboundToAiReply(ARGS)
