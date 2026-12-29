@@ -15,6 +15,14 @@ import { sendTypingIndicator } from '@/lib/whatsapp/meta-api'
 import { checkRateLimit, RATE_LIMITS } from '@/lib/rate-limit'
 import { notifyOwnerOfHandoff } from '@/lib/notifications/owner-alerts'
 
+/** Automation steps that write to the customer. */
+const MESSAGE_STEPS = [
+  'send_message',
+  'send_buttons',
+  'send_list',
+  'send_template',
+]
+
 interface DispatchArgs {
   /** Tenancy key — drives config, contact, and whatsapp_config lookups. */
   accountId: string
@@ -68,18 +76,23 @@ export async function dispatchInboundToAiReply(
     // Deterministic, user-configured responders win over the LLM — the
     // caller already excludes messages a Flow consumed. Message-level
     // automations (`new_message_received` / `keyword_match`) are
-    // dispatched independently for this same inbound and may send their
-    // own reply, so if the account has any active one we stand down to
-    // avoid double-texting the customer. (Relationship triggers like
-    // `first_inbound_message` don't count — they're not per-message
-    // auto-responders.)
-    const { data: autoResponders } = await db
+    // dispatched independently for this same inbound, so if any active
+    // one sends a message we stand down to avoid double-texting the
+    // customer. Those that only tag, assign, etc. don't count, nor do
+    // relationship triggers like `first_inbound_message`.
+    const { data: autoResponders, error: autoErr } = await db
       .from('automations')
-      .select('id')
+      .select('id, automation_steps!inner(step_type)')
       .eq('account_id', accountId)
       .eq('is_active', true)
       .in('trigger_type', ['new_message_received', 'keyword_match'])
+      .in('automation_steps.step_type', MESSAGE_STEPS)
       .limit(1)
+    if (autoErr) {
+      // Unknown → stay quiet rather than risk a double reply.
+      console.error('[ai auto-reply] automations lookup failed:', autoErr)
+      return
+    }
     if (autoResponders && autoResponders.length > 0) return
 
     const { data: conv, error: convErr } = await db

@@ -21,7 +21,8 @@ const h = vi.hoisted(() => ({
     pauseError: null as { message: string } | null,
     pauseFilters: [] as [string, unknown][],
     conv: null as Record<string, unknown> | null,
-    autoResponders: [] as { id: string }[],
+    autoResponders: [] as { id: string; step: string }[],
+    autoError: null as { message: string } | null,
     claim: true as boolean,
     updatePayload: null as Record<string, unknown> | null,
     updates: [] as { payload: Record<string, unknown>; isNull: string[] }[],
@@ -50,12 +51,23 @@ vi.mock('./admin-client', () => ({
     from: (table: string) => {
       if (table === 'automations') {
         // .select().eq().eq().in().limit() → active auto-responders
+        let steps: string[] | null = null
         const chain = {
           select: () => chain,
           eq: () => chain,
-          in: () => chain,
+          in: (column: string, values: string[]) => {
+            if (column === 'automation_steps.step_type') steps = values
+            return chain
+          },
           limit: () =>
-            Promise.resolve({ data: h.state.autoResponders, error: null }),
+            Promise.resolve({
+              data: h.state.autoError
+                ? null
+                : h.state.autoResponders.filter(
+                    (a) => !steps || steps.includes(a.step),
+                  ),
+              error: h.state.autoError,
+            }),
         }
         return chain
       }
@@ -162,6 +174,7 @@ beforeEach(() => {
     ai_reply_count: 0,
   }
   h.state.autoResponders = []
+  h.state.autoError = null
   h.state.claim = true
   h.state.updatePayload = null
   h.state.updates = []
@@ -212,11 +225,38 @@ describe('dispatchInboundToAiReply — eligibility gates', () => {
   })
 
   it('stands down when an active message-level automation exists', async () => {
-    h.state.autoResponders = [{ id: 'auto-1' }]
+    h.state.autoResponders = [{ id: 'auto-1', step: 'send_message' }]
     await dispatchInboundToAiReply(ARGS)
     expect(h.generateReply).not.toHaveBeenCalled()
     expect(h.engineSendText).not.toHaveBeenCalled()
     expect(h.sendTypingIndicator).not.toHaveBeenCalled()
+  })
+
+  it.each(['send_buttons', 'send_list', 'send_template'])(
+    'also stands down for a %s automation',
+    async (step) => {
+      h.state.autoResponders = [{ id: 'auto-1', step }]
+      await dispatchInboundToAiReply(ARGS)
+      expect(h.engineSendText).not.toHaveBeenCalled()
+    },
+  )
+
+  it.each(['add_tag', 'send_webhook', 'assign_conversation'])(
+    'still replies when the automation only does %s',
+    async (step) => {
+      h.state.autoResponders = [{ id: 'auto-1', step }]
+      await dispatchInboundToAiReply(ARGS)
+      expect(h.engineSendText).toHaveBeenCalledTimes(1)
+    },
+  )
+
+  it('stays quiet when the automations lookup fails', async () => {
+    const error = vi.spyOn(console, 'error').mockImplementation(() => {})
+    h.state.autoError = { message: 'db down' }
+    await dispatchInboundToAiReply(ARGS)
+    expect(h.generateReply).not.toHaveBeenCalled()
+    expect(h.engineSendText).not.toHaveBeenCalled()
+    error.mockRestore()
   })
 
   it('does not send when the atomic slot claim loses the race', async () => {
