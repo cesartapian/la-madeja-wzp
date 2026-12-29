@@ -3,6 +3,11 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 const mocks = vi.hoisted(() => ({
   add: vi.fn(),
   dispatch: vi.fn(),
+  notify: vi.fn(),
+}));
+
+vi.mock('@/lib/notifications/owner-alerts', () => ({
+  notifyOwnerOfTag: mocks.notify,
 }));
 
 vi.mock('./tag-write', () => ({
@@ -30,6 +35,7 @@ beforeEach(() => {
   mocks.add.mockReset();
   mocks.dispatch.mockReset();
   mocks.dispatch.mockResolvedValue(undefined);
+  mocks.notify.mockReset();
 });
 
 describe('addContactTagAndDispatch', () => {
@@ -95,6 +101,31 @@ describe('addContactTagAndDispatch', () => {
 
     expect(mocks.dispatch).toHaveBeenCalledTimes(MAX_TAG_CHAIN_DEPTH);
     expect(mocks.add).toHaveBeenCalledTimes(MAX_TAG_CHAIN_DEPTH + 1);
+  });
+});
+
+describe('addContactTagAndDispatch — owner push', () => {
+  it('alerts once for a new tag, even past the chain limit', async () => {
+    mocks.add.mockResolvedValue(true);
+
+    await addContactTagAndDispatch({
+      ...base,
+      context: { vars: { _tag_chain_depth: MAX_TAG_CHAIN_DEPTH } },
+    });
+
+    expect(mocks.notify).toHaveBeenCalledTimes(1);
+    expect(mocks.notify).toHaveBeenCalledWith({
+      db: base.db,
+      accountId: 'account-1',
+      contactId: 'contact-1',
+      tagId: 'tag-1',
+    });
+  });
+
+  it('does not alert for a tag the contact already had', async () => {
+    mocks.add.mockResolvedValue(false);
+    await addContactTagAndDispatch(base);
+    expect(mocks.notify).not.toHaveBeenCalled();
   });
 });
 

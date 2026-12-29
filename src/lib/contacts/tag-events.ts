@@ -4,6 +4,7 @@ import {
   runAutomationsForTrigger,
   type AutomationContext,
 } from '@/lib/automations/engine';
+import { notifyOwnerOfTag } from '@/lib/notifications/owner-alerts';
 import { addContactTagIfAbsent } from './tag-write';
 import { MAX_TAG_CHAIN_DEPTH, getTagChainDepth } from './tag-chain';
 
@@ -37,6 +38,13 @@ export async function addContactTagAndDispatch(
   });
 
   if (!added) return { added: false, dispatched: false, reason: 'duplicate' };
+
+  await notifyOwnerOfTag({
+    db: input.db,
+    accountId: input.accountId,
+    contactId: input.contactId,
+    tagId: input.tagId,
+  });
 
   const depth = getTagChainDepth(input.context);
   if (depth >= MAX_TAG_CHAIN_DEPTH) {

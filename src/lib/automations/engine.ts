@@ -21,6 +21,7 @@ import type {
 import { supabaseAdmin } from './admin-client'
 import { addContactTagIfAbsent } from '@/lib/contacts/tag-write'
 import { MAX_TAG_CHAIN_DEPTH, getTagChainDepth } from '@/lib/contacts/tag-chain'
+import { notifyOwnerOfTag } from '@/lib/notifications/owner-alerts'
 import { engineSendText, engineSendTemplate, engineSendInteractive } from './meta-send'
 import { validateInteractivePayload } from '@/lib/whatsapp/interactive'
 import { isDeliverableUrl } from '@/lib/webhooks/ssrf'
@@ -859,6 +860,12 @@ async function runStep(step: AutomationStep, args: ExecuteArgs): Promise<string>
         tagId: cfg.tag_id,
       })
       if (!added) return `tag ${cfg.tag_id} already present`
+      await notifyOwnerOfTag({
+        db,
+        accountId: args.automation.account_id,
+        contactId: args.contactId,
+        tagId: cfg.tag_id,
+      })
 
       const depth = getTagChainDepth(args.context)
       if (depth >= MAX_TAG_CHAIN_DEPTH) {

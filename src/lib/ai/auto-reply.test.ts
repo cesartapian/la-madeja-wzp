@@ -1,4 +1,4 @@
-import { describe, it, expect, vi, beforeEach } from 'vitest'
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import type { AiConfig } from './types'
 
 // Shared, hoisted mock state so the module mocks can close over it.
@@ -10,7 +10,16 @@ const h = vi.hoisted(() => ({
   engineSendText: vi.fn(),
   loadAccountMetaCredentials: vi.fn(),
   sendTypingIndicator: vi.fn(),
+  sendOwnerPush: vi.fn(),
   state: {
+    contact: null as { name: string | null; phone: string } | null,
+    inboundText: null as {
+      content_type: string
+      content_text: string | null
+    } | null,
+    alreadyPaused: false,
+    pauseError: null as { message: string } | null,
+    pauseFilters: [] as [string, unknown][],
     conv: null as Record<string, unknown> | null,
     autoResponders: [] as { id: string }[],
     claim: true as boolean,
@@ -32,6 +41,10 @@ vi.mock('@/lib/flows/meta-send', () => ({
 vi.mock('@/lib/whatsapp/meta-api', () => ({
   sendTypingIndicator: h.sendTypingIndicator,
 }))
+vi.mock('@/lib/notifications/owner-push', () => ({
+  getPushTokens: () => ['ExponentPushToken[test]'],
+  sendOwnerPush: h.sendOwnerPush,
+}))
 vi.mock('./admin-client', () => ({
   supabaseAdmin: () => ({
     from: (table: string) => {
@@ -46,13 +59,29 @@ vi.mock('./admin-client', () => ({
         }
         return chain
       }
+      if (table === 'contacts') {
+        const chain = {
+          select: () => chain,
+          eq: () => chain,
+          maybeSingle: () =>
+            Promise.resolve({ data: h.state.contact, error: null }),
+        }
+        return chain
+      }
       if (table === 'messages') {
         const chain = {
           select: () => chain,
           eq: () => chain,
           order: () => chain,
+          // Awaited directly by hasNewerInbound; `.maybeSingle()` by the alert.
           limit: () =>
-            Promise.resolve({ data: h.state.latestInbound, error: null }),
+            Object.assign(
+              Promise.resolve({ data: h.state.latestInbound, error: null }),
+              {
+                maybeSingle: () =>
+                  Promise.resolve({ data: h.state.inboundText, error: null }),
+              },
+            ),
         }
         return chain
       }
@@ -73,6 +102,20 @@ vi.mock('./admin-client', () => ({
             is: (column: string) => {
               record.isNull.push(column)
               return result
+            },
+            // .eq('ai_autoreply_disabled', false).select('id')
+            eq: (column: string, value: unknown) => {
+              h.state.pauseFilters.push([column, value])
+              return {
+                select: () =>
+                  Promise.resolve({
+                    data:
+                      h.state.alreadyPaused || h.state.pauseError
+                        ? null
+                        : [{ id: 'conv-1' }],
+                    error: h.state.pauseError,
+                  }),
+              }
             },
           })
           return { eq: () => filter }
@@ -124,6 +167,16 @@ beforeEach(() => {
   h.state.updates = []
   h.state.rpcCalls = []
   h.state.latestInbound = [{ message_id: 'wamid.inbound-1' }]
+  h.state.contact = { name: 'Rosa', phone: '56911111111' }
+  h.state.inboundText = {
+    content_type: 'text',
+    content_text: '¿Tienen lana azul?',
+  }
+  h.state.alreadyPaused = false
+  h.state.pauseError = null
+  h.state.pauseFilters = []
+  h.sendOwnerPush.mockReset()
+  h.sendOwnerPush.mockResolvedValue(undefined)
   h.loadAiConfig.mockResolvedValue(aiConfig())
   h.buildConversationContext.mockResolvedValue([{ role: 'user', content: 'hi' }])
   h.retrieveKnowledge.mockResolvedValue([])
@@ -346,5 +399,83 @@ describe('dispatchInboundToAiReply — handoff', () => {
     expect(pause?.isNull).toEqual([])
     expect(assign?.payload).toEqual({ assigned_agent_id: 'agent-7' })
     expect(assign?.isNull).toEqual(['assigned_agent_id'])
+  })
+})
+
+describe('dispatchInboundToAiReply — owner push on handoff', () => {
+  beforeEach(() => {
+    vi.stubEnv('NEXT_PUBLIC_SITE_URL', 'https://crm.test/')
+    h.loadAiConfig.mockResolvedValue(aiConfig({ handoffAgentId: 'agent-7' }))
+    h.generateReply.mockResolvedValue({ text: '', handoff: true })
+  })
+  afterEach(() => {
+    vi.unstubAllEnvs()
+  })
+
+  it('sends name, last inbound message and a deep link', async () => {
+    await dispatchInboundToAiReply(ARGS)
+    expect(h.sendOwnerPush).toHaveBeenCalledTimes(1)
+    expect(h.sendOwnerPush).toHaveBeenCalledWith({
+      title: '🙋 El bot te derivó un chat',
+      body: 'Rosa: ¿Tienen lana azul?',
+      url: 'https://crm.test/inbox?c=conv-1',
+    })
+  })
+
+  it('falls back to the phone when the contact has no name', async () => {
+    h.state.contact = { name: '  ', phone: '56911111111' }
+    await dispatchInboundToAiReply(ARGS)
+    expect(h.sendOwnerPush.mock.calls[0][0].body).toBe(
+      '56911111111: ¿Tienen lana azul?',
+    )
+  })
+
+  it('labels a media message that has no text', async () => {
+    h.state.inboundText = { content_type: 'image', content_text: null }
+    await dispatchInboundToAiReply(ARGS)
+    expect(h.sendOwnerPush.mock.calls[0][0].body).toBe('Rosa: 📷 Foto')
+  })
+
+  it('also alerts when there is no handoff agent', async () => {
+    h.loadAiConfig.mockResolvedValue(aiConfig())
+    await dispatchInboundToAiReply(ARGS)
+    expect(h.sendOwnerPush).toHaveBeenCalledTimes(1)
+  })
+
+  it('stays quiet when a concurrent run already paused the thread', async () => {
+    h.state.alreadyPaused = true
+    await dispatchInboundToAiReply(ARGS)
+    expect(h.sendOwnerPush).not.toHaveBeenCalled()
+  })
+
+  it('keeps the thread paused and assigned when the push fails', async () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
+    const error = vi.spyOn(console, 'error').mockImplementation(() => {})
+    h.sendOwnerPush.mockRejectedValue(new Error('boom'))
+    await dispatchInboundToAiReply(ARGS)
+    expect(h.state.updatePayload).toMatchObject({
+      ai_autoreply_disabled: true,
+      assigned_agent_id: 'agent-7',
+    })
+    expect(error).not.toHaveBeenCalled()
+    warn.mockRestore()
+    error.mockRestore()
+  })
+
+  it('pauses only a thread that is not paused yet', async () => {
+    await dispatchInboundToAiReply(ARGS)
+    expect(h.state.pauseFilters).toEqual([['ai_autoreply_disabled', false]])
+  })
+
+  it('still alerts when the pause itself fails', async () => {
+    h.state.pauseError = { message: 'db down' }
+    await dispatchInboundToAiReply(ARGS)
+    expect(h.sendOwnerPush).toHaveBeenCalledTimes(1)
+  })
+
+  it('does not alert on a normal reply', async () => {
+    h.generateReply.mockResolvedValue({ text: 'Hola', handoff: false })
+    await dispatchInboundToAiReply(ARGS)
+    expect(h.sendOwnerPush).not.toHaveBeenCalled()
   })
 })

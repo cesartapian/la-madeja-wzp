@@ -13,6 +13,7 @@ import {
 } from '@/lib/flows/meta-send'
 import { sendTypingIndicator } from '@/lib/whatsapp/meta-api'
 import { checkRateLimit, RATE_LIMITS } from '@/lib/rate-limit'
+import { notifyOwnerOfHandoff } from '@/lib/notifications/owner-alerts'
 
 interface DispatchArgs {
   /** Tenancy key — drives config, contact, and whatsapp_config lookups. */
@@ -168,10 +169,14 @@ export async function dispatchInboundToAiReply(
         messages,
         replyCount: conv.ai_reply_count ?? 0,
       })
-      await db
+      // Several quick messages run this concurrently; only the run that
+      // actually pauses the thread alerts the owner.
+      const { data: paused, error: pauseErr } = await db
         .from('conversations')
         .update({ ai_autoreply_disabled: true, ai_handoff_summary: summary })
         .eq('id', conversationId)
+        .eq('ai_autoreply_disabled', false)
+        .select('id')
       // Only set the assignee when a target is configured AND the thread
       // isn't already owned — never stomp an existing human assignment.
       if (config.handoffAgentId) {
@@ -180,6 +185,10 @@ export async function dispatchInboundToAiReply(
           .update({ assigned_agent_id: config.handoffAgentId })
           .eq('id', conversationId)
           .is('assigned_agent_id', null)
+      }
+      // A failed pause still alerts: the chat needs a person either way.
+      if (pauseErr || paused?.length) {
+        await notifyOwnerOfHandoff({ db, accountId, contactId, conversationId })
       }
       return
     }
